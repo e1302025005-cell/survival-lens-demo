@@ -665,6 +665,7 @@
                 <option value="">カメラ一覧を確認中…</option>
               </select>
             </div>
+            <p class="location-note">映像中にカメラを選び直すと、使用中のカメラを停止して自動で切り替えます。</p>
             <div class="button-row">
               <button class="start-button" id="start-button" type="button">カメラを開始</button>
               <button id="stop-button" type="button" disabled>停止</button>
@@ -707,7 +708,7 @@
               <div><dt>経度</dt><dd id="longitude">--</dd></div>
               <div><dt>精度</dt><dd id="accuracy">--</dd></div>
             </dl>
-            <p class="location-note">このページ内に一時表示するだけで、位置情報は保存・送信しません。デモ地図は実際の地図と連動していません。</p>
+            <p class="location-note">住所には住所検索サービスまたはオフライン地図データが必要です。このデモは位置を外部送信しないため座標のみ表示します。デモ地図も実際の地図とは連動していません。</p>
           </section>
 
           <div class="caution">
@@ -939,8 +940,11 @@
         });
         locationButton.addEventListener("click", requestCurrentLocation);
 
-        cameraSelect.addEventListener("change", () => {
-          if (activeStream) startCamera();
+        cameraSelect.addEventListener("change", async () => {
+          if (!activeStream) return;
+          stopStream();
+          setStatus("選択したカメラに切り替えています…");
+          await startCamera();
         });
 
         hudButton.addEventListener("click", () => {
