@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#071017" />
-    <title>Survival Lens | カメラ接続デモ</title>
+    <title>Survival Lens | 枚方市避難マップ</title>
     <style>
       :root {
         color-scheme: dark;
@@ -434,6 +434,136 @@
         line-height: 1.6;
       }
 
+      .map-card {
+        grid-column: 1 / -1;
+        min-width: 0;
+      }
+
+      .map-heading,
+      .map-toolbar,
+      .map-legend,
+      .map-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 9px;
+      }
+
+      .map-heading {
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+
+      .map-actions {
+        justify-content: flex-end;
+      }
+
+      .map-legend {
+        margin-bottom: 10px;
+        color: #b8c8cc;
+        font-size: 10px;
+      }
+
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .legend-swatch {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+      }
+
+      .map-frame {
+        position: relative;
+        height: min(62vh, 520px);
+        min-height: 320px;
+        overflow: hidden;
+        border: 1px solid rgba(134, 178, 193, 0.2);
+        border-radius: 9px;
+        background: #0b151a;
+      }
+
+      #map-canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: grab;
+      }
+
+      #map-canvas:active {
+        cursor: grabbing;
+      }
+
+      #map-canvas.placing-hazard {
+        cursor: crosshair;
+      }
+
+      .map-loading {
+        position: absolute;
+        display: grid;
+        place-items: center;
+        padding: 14px;
+        color: #c7d7db;
+        background: rgba(8, 18, 24, 0.82);
+        text-align: center;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .map-loading[hidden] {
+        display: none;
+      }
+
+      .map-toolbar {
+        margin-top: 11px;
+      }
+
+      .map-toolbar label {
+        display: inline-flex;
+        min-height: 38px;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .map-toolbar input {
+        accent-color: var(--mint);
+      }
+
+      .map-toolbar select {
+        width: auto;
+        min-width: 135px;
+      }
+
+      .map-status,
+      .route-result,
+      .map-disclaimer {
+        margin: 9px 0 0;
+        color: #a9bbc1;
+        font-size: 10px;
+        line-height: 1.65;
+      }
+
+      .map-status.error,
+      .route-result.error {
+        color: #ff9ba5;
+      }
+
+      .route-result {
+        color: #c7ffe5;
+      }
+
+      .map-disclaimer {
+        color: #899ba1;
+      }
+
+      .map-disclaimer a {
+        color: #a9dcca;
+      }
+
       label {
         color: #bac9ce;
         font-size: 10px;
@@ -623,7 +753,7 @@
             <div class="camera-placeholder" id="camera-placeholder">
               <span class="camera-glyph" aria-hidden="true">◉</span>
               <strong>カメラ映像はまだ表示されていません</strong>
-              <small>右側のカメラ一覧から入力を選び、「カメラを開始」を押してください。</small>
+              <small>カメラ一覧から入力を選び、「カメラを開始」を押してください。</small>
             </div>
 
             <div class="hud" id="hud-main" hidden>
@@ -708,7 +838,7 @@
               <div><dt>経度</dt><dd id="longitude">--</dd></div>
               <div><dt>精度</dt><dd id="accuracy">--</dd></div>
             </dl>
-            <p class="location-note">住所には住所検索サービスまたはオフライン地図データが必要です。このデモは位置を外部送信しないため座標のみ表示します。デモ地図も実際の地図とは連動していません。</p>
+            <p class="location-note">取得した位置は枚方市の地図へ表示します。GPS座標は外部へ送信せず、このページ内でのみ使用します。</p>
           </section>
 
           <div class="caution">
@@ -716,6 +846,47 @@
             HUDはカメラ映像に重ねただけです。現実の物体への固定、位置追跡、火災・人の検出はしません。避難判断には使用しないでください。
           </div>
         </aside>
+
+        <section class="card map-card" aria-label="枚方市の避難マップ">
+          <div class="map-heading">
+            <div>
+              <p class="eyebrow">HIRAKATA · OFFLINE MAP</p>
+              <h2>枚方市の避難マップ</h2>
+            </div>
+            <div class="map-actions">
+              <button id="fit-map-button" type="button">全体表示</button>
+              <button id="route-button" class="start-button" type="button" disabled>避難所候補を検索</button>
+            </div>
+          </div>
+          <div class="map-legend" aria-label="地図の凡例">
+            <span class="legend-item"><i class="legend-swatch" style="background:#52656b"></i>道路</span>
+            <span class="legend-item"><i class="legend-swatch" style="background:#4daae5"></i>洪水想定</span>
+            <span class="legend-item"><i class="legend-swatch" style="background:#ff4c6e"></i>土砂災害警戒</span>
+            <span class="legend-item"><i class="legend-swatch" style="background:#a995e8"></i>避難所</span>
+            <span class="legend-item"><i class="legend-swatch" style="background:#54c8ff"></i>現在地</span>
+          </div>
+          <div class="map-frame">
+            <canvas id="map-canvas" aria-label="枚方市の道路、ハザード区域、避難所を示す地図"></canvas>
+            <div class="map-loading" id="map-loading" role="status">枚方市の地図データを読み込んでいます…</div>
+          </div>
+          <div class="map-toolbar" aria-label="地図の表示設定">
+            <button id="zoom-in-button" type="button" aria-label="地図を拡大">＋</button>
+            <button id="zoom-out-button" type="button" aria-label="地図を縮小">－</button>
+            <label><input id="flood-layer" type="checkbox" checked>洪水想定</label>
+            <label><input id="landslide-layer" type="checkbox" checked>土砂災害</label>
+            <label><input id="shelter-layer" type="checkbox" checked>避難所</label>
+            <select id="hazard-kind" aria-label="登録する危険地点の種類">
+              <option>火災候補</option>
+              <option>その他の危険</option>
+            </select>
+            <button id="hazard-button" type="button" aria-pressed="false">危険地点を登録</button>
+            <button id="clear-hazards-button" type="button">登録地点を削除</button>
+          </div>
+          <p class="map-status" id="map-status" role="status" aria-live="polite">地図を準備しています。</p>
+          <p class="route-result" id="route-result" role="status" aria-live="polite">現在地を取得すると、危険区域を避けた避難所候補を検索できます。</p>
+          <p class="map-disclaimer">経路は同梱した道路網と公表ハザードデータから算出する参考情報です。避難所の災害種別適合性・開設状況、実際の通行可能性は未確認です。火災などのリアルタイム情報は取得せず、登録した危険地点はこの端末内だけに保存します。必ず自治体・消防の最新情報と現地状況を優先してください。</p>
+          <p class="map-disclaimer">道路: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors (ODbL)</a> · 洪水: 国土数値情報 A31a-2025 · 土砂災害: 大阪府（2025-11-10時点） · 避難所: 枚方市公開CSV（2022-04-01更新）</p>
+        </section>
       </main>
 
       <footer>
@@ -913,6 +1084,7 @@
               document.querySelector("#latitude").textContent = `${latitude.toFixed(6)}°`;
               document.querySelector("#longitude").textContent = `${longitude.toFixed(6)}°`;
               document.querySelector("#accuracy").textContent = `±${Math.round(accuracy)} m`;
+              window.hirakataMap.setCurrentLocation(latitude, longitude, accuracy);
               setLocationStatus("現在地を取得しました（このページ内のみ）", true);
               locationButton.disabled = false;
             },
@@ -986,5 +1158,6 @@
         for (const element of hudElements) element.hidden = false;
       })();
     </script>
+    <script src="./hirakata-map.js"></script>
   </body>
 </html>
