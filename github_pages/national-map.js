@@ -4,7 +4,7 @@
   const status = document.querySelector("#map-status");
   const routeResult = document.querySelector("#route-result");
   const loading = document.querySelector("#map-loading");
-  const locationButton = document.querySelector("#location-button");
+  const mapLocationButton = document.querySelector("#map-location-button");
   const fitButton = document.querySelector("#fit-map-button");
   const routeButton = document.querySelector("#route-button");
   const zoomInButton = document.querySelector("#zoom-in-button");
@@ -22,7 +22,6 @@
     !status ||
     !routeResult ||
     !loading ||
-    !locationButton ||
     !fitButton ||
     !routeButton ||
     !zoomInButton ||
@@ -1309,37 +1308,39 @@
     void loadAreaData(currentLocation);
   }
 
-  locationButton.addEventListener("click", () => {
-    if (!navigator.geolocation) {
-      setStatus("このブラウザーでは位置情報を利用できません。", true);
-      return;
-    }
-    if (!window.isSecureContext) {
-      setStatus("位置情報にはHTTPSのページが必要です。", true);
-      return;
-    }
+  if (mapLocationButton) {
+    mapLocationButton.addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        setStatus("このブラウザーでは位置情報を利用できません。", true);
+        return;
+      }
+      if (!window.isSecureContext) {
+        setStatus("位置情報にはHTTPSのページが必要です。", true);
+        return;
+      }
 
-    locationButton.disabled = true;
-    setStatus("端末の現在地を取得しています…");
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        try {
-          setCurrentLocation(
-            position.coords.latitude,
-            position.coords.longitude,
-            position.coords.accuracy,
-          );
-        } finally {
-          locationButton.disabled = false;
-        }
-      },
-      (error) => {
-        setStatus(describeLocationError(error), true);
-        locationButton.disabled = false;
-      },
-      { enableHighAccuracy: true, maximumAge: 30000, timeout: 15000 },
-    );
-  });
+      mapLocationButton.disabled = true;
+      setStatus("端末の現在地を取得しています…");
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          try {
+            setCurrentLocation(
+              position.coords.latitude,
+              position.coords.longitude,
+              position.coords.accuracy,
+            );
+          } finally {
+            mapLocationButton.disabled = false;
+          }
+        },
+        (error) => {
+          setStatus(describeLocationError(error), true);
+          mapLocationButton.disabled = false;
+        },
+        { enableHighAccuracy: true, maximumAge: 30000, timeout: 15000 },
+      );
+    });
+  }
 
   fitButton.addEventListener("click", fitJapan);
   zoomInButton.addEventListener("click", () => zoomBy(1));
