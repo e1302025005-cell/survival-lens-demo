@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0a1117" />
+    <meta
+      name="description"
+      content="XRグラスへの画面ミラーリングを想定した、3D避難支援マップの試作アプリです。"
+    />
+    <title>Survival Lens | XR防災マップ</title>
+  </head>
+  <body>
+    <div class="app-shell" id="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Survival Lens ホーム">
+          <span class="brand-mark" aria-hidden="true">S</span>
+          <span class="brand-copy">
+            <strong>SURVIVAL LENS</strong>
+            <small>XR DISASTER SUPPORT</small>
+          </span>
+        </a>
+        <div class="topbar-status">
+          <span class="live-dot"></span>
+          <span>デモデータ</span>
+          <span class="topbar-divider"></span>
+          <span id="version-label">MAP v01</span>
+        </div>
+        <button class="icon-button" id="fullscreen-button" type="button" aria-label="全画面表示">
+          <span aria-hidden="true">⛶</span>
+          <span class="fullscreen-label">全画面</span>
+        </button>
+      </header>
+
+      <main class="workspace">
+        <section class="map-panel" aria-label="3D災害マップ">
+          <div class="map-heading">
+            <div>
+              <p class="eyebrow">LIVE SPATIAL MAP</p>
+              <h1>避難支援マップ</h1>
+            </div>
+            <div class="map-controls">
+              <span class="map-size">20 × 12 GRID</span>
+              <button class="control-button" id="reset-button" type="button">初期状態に戻す</button>
+            </div>
+          </div>
+
+          <div class="map-stage" id="map-stage">
+            <div class="three-host" id="three-host" aria-label="操作できる3Dマップ"></div>
+            <div class="stage-badge"><span class="live-dot"></span> SPATIAL VIEW</div>
+            <div class="stage-coordinates" aria-hidden="true">
+              <span>N</span>
+              <span class="north-arrow">↑</span>
+            </div>
+            <div class="placement-hint" id="placement-hint" hidden>
+              マップをクリックして危険地点を登録
+            </div>
+            <div class="map-legend" aria-label="マップ凡例">
+              <span><i class="legend-dot fire"></i>火災</span>
+              <span><i class="legend-dot person"></i>要救助者</span>
+              <span><i class="legend-dot route"></i>避難経路</span>
+              <span><i class="legend-dot hazard"></i>危険地点</span>
+            </div>
+          </div>
+          <div class="map-footer">
+            <span><span class="footer-icon">⌖</span> クリックで危険地点を配置</span>
+            <span id="map-message" role="status" aria-live="polite">マップを表示しています</span>
+          </div>
+        </section>
+
+        <aside class="side-panel" aria-label="災害情報と操作">
+          <section class="summary-card">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">SITUATION</p>
+                <h2>現場状況</h2>
+              </div>
+              <span class="demo-tag">SIMULATION</span>
+            </div>
+            <div class="stat-grid">
+              <div class="stat-card">
+                <span class="stat-icon fire-icon" aria-hidden="true">火</span>
+                <span class="stat-value" id="fire-count">0</span>
+                <span class="stat-label">火災地点</span>
+              </div>
+              <div class="stat-card">
+                <span class="stat-icon person-icon" aria-hidden="true">人</span>
+                <span class="stat-value" id="person-count">0</span>
+                <span class="stat-label">要救助者</span>
+              </div>
+              <div class="stat-card">
+                <span class="stat-icon hazard-icon" aria-hidden="true">!</span>
+                <span class="stat-value" id="hazard-count">0</span>
+                <span class="stat-label">危険地点</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="actions-card">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">FIELD TOOLS</p>
+                <h2>現場操作</h2>
+              </div>
+            </div>
+            <button class="action-button primary" id="route-button" type="button">
+              <span class="action-icon route-action-icon" aria-hidden="true">↗</span>
+              <span><strong>安全な避難経路を計算</strong><small>火災・壁を避けたルートを表示</small></span>
+              <span class="button-chevron" aria-hidden="true">›</span>
+            </button>
+            <button class="action-button" id="scan-button" type="button">
+              <span class="action-icon scan-action-icon" aria-hidden="true">⌁</span>
+              <span><strong>ドローンスキャン</strong><small>マップ・熱センサー情報を更新</small></span>
+              <span class="button-chevron" aria-hidden="true">›</span>
+            </button>
+            <button class="action-button" id="hazard-button" type="button" aria-pressed="false">
+              <span class="action-icon hazard-action-icon" aria-hidden="true">!</span>
+              <span><strong>危険地点を登録</strong><small>マップ上の位置をクリック</small></span>
+              <span class="button-chevron" aria-hidden="true">›</span>
+            </button>
+          </section>
+
+          <section class="targets-card">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">THERMAL SENSOR</p>
+                <h2>熱センサー検知</h2>
+              </div>
+              <span class="target-total" id="target-total">0 DETECTED</span>
+            </div>
+            <ul class="target-list" id="target-list"></ul>
+          </section>
+
+          <section class="route-card" id="route-card" hidden>
+            <div class="route-card-icon" aria-hidden="true">↗</div>
+            <div>
+              <p class="eyebrow">EVACUATION ROUTE</p>
+              <strong id="route-summary">ルートを計算しました</strong>
+              <small id="route-distance"></small>
+            </div>
+            <button class="text-button" id="clear-route-button" type="button">解除</button>
+          </section>
+
+          <div class="safety-note">
+            <span aria-hidden="true">ⓘ</span>
+            <p>本アプリは操作体験用のデモです。実際の避難判断には使用しないでください。</p>
+          </div>
+        </aside>
+      </main>
+
+      <footer class="bottom-bar">
+        <span>Survival Lens <span class="bottom-separator">/</span> XR防災プロトタイプ</span>
+        <span>ブラウザーを全画面にしてXRグラスへミラーリング</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
