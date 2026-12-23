@@ -7,6 +7,7 @@
   const mapLocationButton = document.querySelector("#map-location-button");
   const fitButton = document.querySelector("#fit-map-button");
   const routeButton = document.querySelector("#route-button");
+  const selectedRouteButton = document.querySelector("#selected-route-button");
   const zoomInButton = document.querySelector("#zoom-in-button");
   const zoomOutButton = document.querySelector("#zoom-out-button");
   const hazardKind = document.querySelector("#hazard-kind");
@@ -24,6 +25,7 @@
     !loading ||
     !fitButton ||
     !routeButton ||
+    !selectedRouteButton ||
     !zoomInButton ||
     !zoomOutButton ||
     !hazardKind ||
@@ -104,6 +106,9 @@
   let emergencyShelters = [];
   let generalShelters = [];
   let selectedShelter = null;
+  let focusedShelter = null;
+  let activeRouteTarget = null;
+  let autoRouteTarget = null;
   let routeNodeIds = [];
   let hazards = [];
   let areaRequestId = 0;
@@ -233,7 +238,7 @@
       Math.cos(latitude1) *
         Math.cos(latitude2) *
         Math.sin(deltaLongitude / 2) ** 2;
-    return 12710000 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
+    return 12710000 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
   }
 
   function pointNearLocalHazard(point) {
@@ -478,7 +483,7 @@
     context.restore();
   }
 
-  function drawShelterPoint(shelter, color, radius) {
+  function drawShelterPoint(shelter, color, radius, shape) {
     const point = canvasPoint(shelter.lon, shelter.lat);
     if (
       point.x < -10 ||
@@ -488,19 +493,48 @@
     ) {
       return;
     }
+    const isSelected =
+      focusedShelter === shelter || selectedShelter === shelter;
+    context.save();
+    if (isSelected) {
+      context.beginPath();
+      context.arc(point.x, point.y, radius + 5, 0, Math.PI * 2);
+      context.fillStyle = "rgba(255, 255, 255, 0.2)";
+      context.fill();
+      context.strokeStyle = "#ffffff";
+      context.lineWidth = 2;
+      context.stroke();
+    }
+
     context.beginPath();
-    context.arc(point.x, point.y, selectedShelter === shelter ? radius + 2 : radius, 0, Math.PI * 2);
+    if (shape === "diamond") {
+      context.moveTo(point.x, point.y - radius);
+      context.lineTo(point.x + radius, point.y);
+      context.lineTo(point.x, point.y + radius);
+      context.lineTo(point.x - radius, point.y);
+      context.closePath();
+    } else {
+      context.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    }
+    context.shadowColor = color;
+    context.shadowBlur = isSelected ? 10 : 5;
     context.fillStyle = color;
     context.fill();
-    context.strokeStyle = "#10171c";
-    context.lineWidth = 1;
+    context.shadowBlur = 0;
+    context.strokeStyle = "#f4f8fa";
+    context.lineWidth = 2;
     context.stroke();
+    context.restore();
   }
 
   function drawShelters() {
     if (!shelterLayer.checked) return;
-    for (const shelter of generalShelters) drawShelterPoint(shelter, "#a995e8", 3.3);
-    for (const shelter of emergencyShelters) drawShelterPoint(shelter, "#d5b7ff", 4.2);
+    for (const shelter of generalShelters) {
+      drawShelterPoint(shelter, "#d27bf2", 7, "circle");
+    }
+    for (const shelter of emergencyShelters) {
+      drawShelterPoint(shelter, "#ffd166", 8.5, "diamond");
+    }
   }
 
   function drawRoute() {
@@ -607,6 +641,11 @@
     view.zoom = 5;
     routeNodeIds = [];
     selectedShelter = null;
+    focusedShelter = null;
+    activeRouteTarget = null;
+    autoRouteTarget = null;
+    autoRouteAfterAreaLoad = false;
+    updateSelectedRouteButton();
     publishCameraNavigation();
     setStatus("全国地図を表示中です。現在地を取得すると周辺を拡大します。");
     scheduleDraw();
@@ -629,6 +668,7 @@
   }
 
   function pointNearShelter(screenPoint) {
+    if (!shelterLayer.checked) return null;
     for (const shelter of [...emergencyShelters, ...generalShelters]) {
       const point = canvasPoint(shelter.lon, shelter.lat);
       if (Math.hypot(point.x - screenPoint.x, point.y - screenPoint.y) <= 12) {
@@ -636,6 +676,31 @@
       }
     }
     return null;
+  }
+
+  function updateSelectedRouteButton() {
+    selectedRouteButton.disabled =
+      !focusedShelter ||
+      !currentLocation ||
+      !graph ||
+      !graphBounds ||
+      !isWithinBounds(currentLocation, graphBounds);
+  }
+
+  function selectMapShelter(shelter) {
+    focusedShelter = shelter;
+    updateSelectedRouteButton();
+    scheduleDraw();
+    if (!shelter) {
+      setRouteResult("避難所の選択を解除しました。");
+      return;
+    }
+    const compatibilityNote = shelter.emergency
+      ? ""
+      : " 一般避難所は選択した災害への対応可否が不明です。";
+    setRouteResult(
+      `${shelter.name} · ${shelter.type}${shelter.address ? ` · ${shelter.address}` : ""} · 選択中。「選択地点へルート」で経路を表示できます。${compatibilityNote}`,
+    );
   }
 
   function registerHazard(point) {
@@ -652,6 +717,11 @@
     if (!saveLocalHazards(next)) return;
     routeNodeIds = [];
     selectedShelter = null;
+    focusedShelter = null;
+    activeRouteTarget = null;
+    autoRouteTarget = null;
+    autoRouteAfterAreaLoad = false;
+    updateSelectedRouteButton();
     publishCameraNavigation();
     setRouteResult("危険地点を端末内に保存しました。");
     setStatus(`${localHazardKind.value}を地図に登録しました（この端末内のみ）。`);
@@ -1058,7 +1128,7 @@
     return segmentIsHazardous(point, node, distance, mask, new Map(), key);
   }
 
-  async function calculateRoute() {
+  async function calculateRoute(requestedShelter = null) {
     if (!currentLocation) {
       setRouteResult("先に現在地を取得してください。", true);
       return;
@@ -1067,7 +1137,17 @@
       await loadAreaData(currentLocation);
       if (!graph) return;
     }
-    if (emergencyShelters.length === 0) {
+    if (
+      requestedShelter &&
+      (!Number.isFinite(requestedShelter.lon) ||
+        !Number.isFinite(requestedShelter.lat) ||
+        typeof requestedShelter.name !== "string" ||
+        typeof requestedShelter.type !== "string")
+    ) {
+      setRouteResult("選択した避難所の情報を読み取れませんでした。", true);
+      return;
+    }
+    if (!requestedShelter && emergencyShelters.length === 0) {
       setRouteResult(
         "この地域に災害種別が一致する指定緊急避難場所がありません。地図上の指定一般避難所は災害への対応可否が不明なため、ルート先にはしていません。",
         true,
@@ -1079,18 +1159,22 @@
     const locationAtStart = currentLocation;
     const graphAtStart = graph;
     const boundsAtStart = graphBounds;
-    const sheltersAtStart = emergencyShelters;
+    const emergencySheltersAtStart = emergencyShelters;
+    const generalSheltersAtStart = generalShelters;
     const hazardValueAtStart = hazardKind.value;
     const isCurrentRequest = () =>
       requestId === routeRequestId &&
       currentLocation === locationAtStart &&
       graph === graphAtStart &&
       graphBounds === boundsAtStart &&
-      emergencyShelters === sheltersAtStart &&
+      emergencyShelters === emergencySheltersAtStart &&
+      generalShelters === generalSheltersAtStart &&
       hazardKind.value === hazardValueAtStart;
     routeButton.disabled = true;
+    selectedRouteButton.disabled = true;
     routeNodeIds = [];
     selectedShelter = null;
+    activeRouteTarget = null;
     publishCameraNavigation();
     const definition = selectedHazard();
     setRouteResult(`${definition.title}のハザードデータを読み込み、経路を計算しています…`);
@@ -1129,7 +1213,10 @@
       if (!isCurrentRequest()) return;
       const result = dijkstra(startNode.index, mask);
       let best = null;
-      for (const shelter of emergencyShelters) {
+      const sheltersToSearch = requestedShelter
+        ? [requestedShelter]
+        : emergencyShelters;
+      for (const shelter of sheltersToSearch) {
         const point = { lon: shelter.lon, lat: shelter.lat };
         if (pointInAnyHazard(point, mask)) continue;
         const target = nearestNode(point);
@@ -1155,7 +1242,9 @@
 
       if (!best) {
         setRouteResult(
-          "選択したハザードを避けて到達できる避難場所が見つかりません。自治体の避難情報を確認してください。",
+          requestedShelter
+            ? `選択した避難所「${requestedShelter.name}」への安全な経路を計算できませんでした。自治体の避難情報を確認してください。`
+            : "選択したハザードを避けて到達できる避難場所が見つかりません。自治体の避難情報を確認してください。",
           true,
         );
         return;
@@ -1174,6 +1263,7 @@
       if (!isCurrentRequest()) return;
       routeNodeIds = path.reverse();
       selectedShelter = best.shelter;
+      activeRouteTarget = requestedShelter ? best.shelter : null;
       const minutes = Math.max(1, Math.round(best.distance / 70));
       publishCameraNavigation({
         destination: best.shelter.name,
@@ -1193,10 +1283,17 @@
         mask.missing > 0
           ? ` ハザード未整備・未取得タイルが${mask.missing}枚あります。`
           : "";
+      const routeLabel = requestedShelter
+        ? `選択地点: ${best.shelter.name}（${best.shelter.type}）`
+        : `候補: ${best.shelter.name}（指定緊急避難場所）`;
+      const compatibilityNotice =
+        requestedShelter && !best.shelter.emergency
+          ? " この一般避難所の災害対応可否は確認できません。"
+          : "";
       setRouteResult(
-        `候補: ${best.shelter.name}（指定緊急避難場所） · 約${(
+        `${routeLabel} · 約${(
           best.distance / 1000
-        ).toFixed(2)} km · 徒歩約${minutes}分。${definition.title}を避ける参考経路です。${missingNotice}安全は保証されません。`,
+        ).toFixed(2)} km · 徒歩約${minutes}分。${definition.title}を避ける参考経路です。${compatibilityNotice}${missingNotice}安全は保証されません。`,
       );
       scheduleDraw();
     } catch (error) {
@@ -1211,6 +1308,7 @@
     } finally {
       if (isCurrentRequest()) {
         routeButton.disabled = !graph || emergencyShelters.length === 0;
+        updateSelectedRouteButton();
       }
     }
   }
@@ -1227,6 +1325,8 @@
     generalShelters = [];
     routeNodeIds = [];
     selectedShelter = null;
+    focusedShelter = null;
+    updateSelectedRouteButton();
     publishCameraNavigation();
     routeButton.disabled = true;
     setStatus("現在地周辺の道路・避難所データを取得しています…");
@@ -1243,6 +1343,7 @@
 
     if (roadResult.status === "rejected") {
       autoRouteAfterAreaLoad = false;
+      autoRouteTarget = null;
       const error = roadResult.reason;
       console.error("全国避難マップの道路データ取得に失敗しました。", error);
       setStatus(
@@ -1260,6 +1361,7 @@
     graphBounds = bounds;
     if (graph.nodes.length === 0 || !graph.adjacency.some((edges) => edges.length > 0)) {
       autoRouteAfterAreaLoad = false;
+      autoRouteTarget = null;
       setStatus("歩行可能な道路グラフを作成できませんでした。", true);
       setRouteResult("道路データがないため、経路は計算できません。", true);
       scheduleDraw();
@@ -1267,6 +1369,7 @@
     }
     if (shelterResult.status === "rejected") {
       autoRouteAfterAreaLoad = false;
+      autoRouteTarget = null;
       const error = shelterResult.reason;
       console.error("全国避難マップの避難所データ取得に失敗しました。", error);
       setStatus(
@@ -1297,7 +1400,10 @@
     scheduleDraw();
     if (autoRouteAfterAreaLoad) {
       autoRouteAfterAreaLoad = false;
-      if (emergencyShelters.length > 0) void calculateRoute();
+      const target = autoRouteTarget;
+      autoRouteTarget = null;
+      if (target) void calculateRoute(target);
+      else if (emergencyShelters.length > 0) void calculateRoute();
     }
   }
 
@@ -1346,6 +1452,7 @@
     const shouldRecalculateRoute =
       !areaDataIsReusable &&
       (routeNodeIds.length > 0 || autoRouteAfterAreaLoad);
+    const routeTargetToPreserve = activeRouteTarget || autoRouteTarget;
 
     if (areaDataIsReusable && currentLocation) {
       Object.assign(currentLocation, nextLocation);
@@ -1361,8 +1468,12 @@
     }
 
     autoRouteAfterAreaLoad = shouldRecalculateRoute;
+    autoRouteTarget = shouldRecalculateRoute ? routeTargetToPreserve : null;
     routeNodeIds = [];
     selectedShelter = null;
+    focusedShelter = null;
+    activeRouteTarget = null;
+    updateSelectedRouteButton();
     publishCameraNavigation();
     setStatus(`現在地へ移動しました（精度 約${Math.round(accuracy)}m）。周辺データを読み込みます。`);
     void loadAreaData(currentLocation);
@@ -1406,11 +1517,19 @@
   zoomInButton.addEventListener("click", () => zoomBy(1));
   zoomOutButton.addEventListener("click", () => zoomBy(-1));
   routeButton.addEventListener("click", () => void calculateRoute());
+  selectedRouteButton.addEventListener("click", () => {
+    if (focusedShelter) void calculateRoute(focusedShelter);
+  });
   hazardLayer.addEventListener("change", scheduleDraw);
   shelterLayer.addEventListener("change", scheduleDraw);
   hazardKind.addEventListener("change", () => {
     routeNodeIds = [];
     selectedShelter = null;
+    focusedShelter = null;
+    activeRouteTarget = null;
+    autoRouteTarget = null;
+    autoRouteAfterAreaLoad = false;
+    updateSelectedRouteButton();
     publishCameraNavigation();
     if (currentLocation) void loadAreaData(currentLocation);
     else {
@@ -1428,6 +1547,11 @@
     if (!saveLocalHazards([])) return;
     routeNodeIds = [];
     selectedShelter = null;
+    focusedShelter = null;
+    activeRouteTarget = null;
+    autoRouteTarget = null;
+    autoRouteAfterAreaLoad = false;
+    updateSelectedRouteButton();
     publishCameraNavigation();
     setStatus("端末内の危険地点を削除しました。");
     setRouteResult("危険地点を削除しました。");
@@ -1473,9 +1597,9 @@
       } else {
         const shelter = pointNearShelter(screenPoint);
         if (shelter) {
-          setRouteResult(
-            `${shelter.name} · ${shelter.type}${shelter.address ? ` · ${shelter.address}` : ""}`,
-          );
+          selectMapShelter(shelter);
+        } else if (focusedShelter) {
+          selectMapShelter(null);
         }
       }
     }
@@ -1509,7 +1633,9 @@
   fitJapan();
   hazards = loadLocalHazards();
   scheduleDraw();
-  setRouteResult("現在地を取得すると、周辺データを読み込み、危険区域を避けた経路を検索できます。");
+  setRouteResult(
+    "現在地を取得して「避難所候補を検索」を押すと、最寄りの指定緊急避難場所へのルートを表示します。地図上の避難所を選んで個別にルートを計算することもできます。",
+  );
 
   window.nationalMap = { setCurrentLocation };
 })();

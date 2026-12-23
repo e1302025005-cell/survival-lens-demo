@@ -947,14 +947,15 @@
             </div>
             <div class="map-actions">
               <button id="fit-map-button" type="button">日本全体を表示</button>
-              <button id="route-button" class="start-button" type="button" disabled>避難所候補を検索</button>
+              <button id="route-button" class="start-button" type="button" title="最寄りの指定緊急避難場所へのルートを検索" disabled>避難所候補を検索</button>
+              <button id="selected-route-button" type="button" disabled>選択地点へルート</button>
             </div>
           </div>
           <div class="map-legend" aria-label="地図の凡例">
             <span class="legend-item"><i class="legend-swatch" style="background:#52656b"></i>歩行可能道路</span>
             <span class="legend-item"><i class="legend-swatch" style="background:#ed7373"></i>選択中のハザード</span>
-            <span class="legend-item"><i class="legend-swatch" style="background:#d5b7ff"></i>指定緊急避難場所</span>
-            <span class="legend-item"><i class="legend-swatch" style="background:#a995e8"></i>指定一般避難所</span>
+            <span class="legend-item"><i class="legend-swatch" style="background:#ffd166;transform:rotate(45deg);border-radius:2px"></i>指定緊急避難場所</span>
+            <span class="legend-item"><i class="legend-swatch" style="background:#d27bf2;border-radius:50%"></i>指定一般避難所</span>
             <span class="legend-item"><i class="legend-swatch" style="background:#54c8ff"></i>現在地</span>
           </div>
           <div class="map-frame">
@@ -982,7 +983,7 @@
             <button id="clear-hazards-button" type="button">登録地点を削除</button>
           </div>
           <p class="map-status" id="map-status" role="status" aria-live="polite">日本全国の地図を読み込んでいます。</p>
-          <p class="route-result" id="route-result" role="status" aria-live="polite">現在地を取得すると、周辺データを読み込み、危険区域を避ける経路を検索できます。</p>
+          <p class="route-result" id="route-result" role="status" aria-live="polite">現在地を取得して「避難所候補を検索」を押すと、最寄りの指定緊急避難場所へのルートを表示します。地図上の避難所を選んで個別にルートを計算することもできます。</p>
           <p class="map-disclaimer">この試作品の経路を実際の避難判断に使用しないでください。経路は安全・通行可能性・避難所の開設状況を保証せず、公開データにも欠落や更新時差があります。災害時は自治体・消防の最新情報と現地の状況を最優先してください。GPS座標はアプリのサーバーへ送信しませんが、地図タイルから表示範囲が国土地理院へ、道路データの取得範囲がOpenStreetMap配信元へ伝わります。配信元が範囲・接続情報を記録する場合があります（<a href="https://ovp.dresel.systems/en/impressum.html" target="_blank" rel="noopener noreferrer">道路データ配信元のプライバシー説明</a>）。</p>
           <p class="map-disclaimer">背景・避難所・ハザード: <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener noreferrer">国土地理院</a> ／ 道路: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors (ODbL)</a> ／ <a href="https://disaportal.gsi.go.jp/hazardmapportal/hazardmap/copyright/copyright.html" target="_blank" rel="noopener noreferrer">ハザード情報の利用上の注意</a></p>
         </section>
