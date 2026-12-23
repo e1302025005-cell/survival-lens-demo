@@ -317,6 +317,27 @@
         line-height: 1.4;
       }
 
+      .hud-route-guidance {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        color: #dce9eb;
+        font-size: 8px;
+        line-height: 1.3;
+      }
+
+      #hud-route-arrow {
+        color: var(--mint);
+        font-size: 19px;
+        line-height: 1;
+        transform-origin: center;
+        transition: transform 120ms linear;
+      }
+
+      #hud-route-arrow[hidden] {
+        display: none;
+      }
+
       .hud-title {
         color: #e8f6f1;
         font-size: 11px;
@@ -836,6 +857,10 @@
                 <div class="hud-route-info">
                   <strong class="hud-route-destination" id="hud-route-destination"></strong>
                   <p class="hud-route-distance" id="hud-route-distance"></p>
+                  <div class="hud-route-guidance">
+                    <span id="hud-route-arrow" aria-hidden="true" hidden>↑</span>
+                    <span id="hud-route-direction">位置追跡を開始してください</span>
+                  </div>
                 </div>
               </div>
               <p class="hud-note" id="hud-route-note">画面上の参考表示です。実空間には固定されません。</p>
@@ -893,24 +918,24 @@
                 <p class="eyebrow">SMARTPHONE GPS</p>
                 <h2>スマホの現在地</h2>
               </div>
-              <span class="mono">ONE-SHOT</span>
+              <span class="mono">LIVE GPS</span>
             </div>
-            <button class="start-button" id="location-button" type="button">現在地を取得</button>
+            <button class="start-button" id="location-button" type="button" aria-pressed="false">位置追跡を開始</button>
             <p class="status-message" role="status" aria-live="polite">
               <span class="dot" id="location-dot"></span>
-              <span id="location-status">ボタンを押すと、ブラウザーが位置情報の許可を求めます。</span>
+              <span id="location-status">押すとGPS追跡を開始します。停止するまで位置情報を継続取得します。</span>
             </p>
             <dl class="location-values">
               <div><dt>緯度</dt><dd id="latitude">--</dd></div>
               <div><dt>経度</dt><dd id="longitude">--</dd></div>
               <div><dt>精度</dt><dd id="accuracy">--</dd></div>
             </dl>
-            <p class="location-note">取得した位置を全国地図に表示し、周辺の避難所・道路データを読み込みます。GPS座標そのものはアプリのサーバーへ送信しません。</p>
+            <p class="location-note">GPS追跡中は現在地とカメラ用ルート案内が更新されます。方角は端末センサーの参考値で、グラス側カメラの向きと一致しない場合があります。GPS座標そのものはアプリのサーバーへ送信しません。</p>
           </section>
 
           <div class="caution">
             <strong>重要：空間ARではありません</strong>
-            HUDはカメラ映像に重ねただけです。現実の物体への固定、位置追跡、火災・人の検出はしません。避難判断には使用しないでください。
+            HUDは画面固定の2D表示です。現実の物体への固定、グラスカメラの姿勢取得、火災・人の検出はしません。GPS・方位誤差もあるため、避難判断には使用しないでください。
           </div>
         </aside>
 
@@ -992,6 +1017,8 @@
         const routePreviewContext = routePreview.getContext("2d");
         const routeDestination = document.querySelector("#hud-route-destination");
         const routeDistance = document.querySelector("#hud-route-distance");
+        const routeArrow = document.querySelector("#hud-route-arrow");
+        const routeDirection = document.querySelector("#hud-route-direction");
         const routeNote = document.querySelector("#hud-route-note");
         const hudElements = [
           document.querySelector("#hud-main"),
@@ -1002,6 +1029,11 @@
         let activeDeviceId = "";
         let hudVisible = true;
         let activeNavigation = null;
+        let currentGpsPosition = null;
+        let positionWatchId = null;
+        let compassHeading = null;
+        let compassUnavailableReason = "";
+        let orientationListening = false;
 
         function setStatus(text, isLive = false, isError = false) {
           message.textContent = text;
@@ -1141,9 +1173,67 @@
           cameraName.textContent = track.label || "カメラ入力中";
         }
 
+        function distanceBetween(first, second) {
+          const radians = Math.PI / 180;
+          const latitude1 = first.lat * radians;
+          const latitude2 = second.lat * radians;
+          const deltaLatitude = (second.lat - first.lat) * radians;
+          const deltaLongitude = (second.lon - first.lon) * radians;
+          const value =
+            Math.sin(deltaLatitude / 2) ** 2 +
+            Math.cos(latitude1) *
+              Math.cos(latitude2) *
+              Math.sin(deltaLongitude / 2) ** 2;
+          return 12710000 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
+        }
+
+        function bearingBetween(first, second) {
+          const radians = Math.PI / 180;
+          const latitude1 = first.lat * radians;
+          const latitude2 = second.lat * radians;
+          const deltaLongitude = (second.lon - first.lon) * radians;
+          const y = Math.sin(deltaLongitude) * Math.cos(latitude2);
+          const x =
+            Math.cos(latitude1) * Math.sin(latitude2) -
+            Math.sin(latitude1) *
+              Math.cos(latitude2) *
+              Math.cos(deltaLongitude);
+          return (Math.atan2(y, x) * 180) / Math.PI;
+        }
+
+        function formatDistance(meters) {
+          return meters >= 1000
+            ? `${(meters / 1000).toFixed(2)} km`
+            : `${Math.round(meters)} m`;
+        }
+
+        function routeProgress(position, points) {
+          let nearestIndex = 0;
+          let nearestDistance = Infinity;
+          for (let index = 0; index < points.length; index += 1) {
+            const distance = distanceBetween(position, points[index]);
+            if (distance < nearestDistance) {
+              nearestIndex = index;
+              nearestDistance = distance;
+            }
+          }
+
+          let remainingDistance = nearestDistance;
+          for (let index = nearestIndex + 1; index < points.length; index += 1) {
+            remainingDistance += distanceBetween(points[index - 1], points[index]);
+          }
+          const waypointIndex = Math.min(nearestIndex + 1, points.length - 1);
+          return {
+            waypoint: points[waypointIndex],
+            waypointDistance: distanceBetween(position, points[waypointIndex]),
+            remainingDistance,
+            offRouteDistance: nearestDistance,
+          };
+        }
+
         function drawRoutePreview(points) {
           const rect = routePreview.getBoundingClientRect();
-          if (!rect.width || !rect.height) return;
+          if (!rect.width || !rect.height || points.length < 2) return;
           const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
           routePreview.width = Math.round(rect.width * pixelRatio);
           routePreview.height = Math.round(rect.height * pixelRatio);
@@ -1159,15 +1249,22 @@
             maxLatitude = Math.max(maxLatitude, point.lat);
           }
           const middleLatitude = (minLatitude + maxLatitude) / 2;
-          const projected = points.map((point) => ({
+          const project = (point) => ({
             x: point.lon * Math.cos((middleLatitude * Math.PI) / 180),
             y: point.lat,
-          }));
+          });
+          const projected = points.map(project);
+          const projectedLocation = currentGpsPosition
+            ? project(currentGpsPosition)
+            : null;
+          const fitPoints = projectedLocation
+            ? [...projected, projectedLocation]
+            : projected;
           let minX = Infinity;
           let maxX = -Infinity;
           let minY = Infinity;
           let maxY = -Infinity;
-          for (const point of projected) {
+          for (const point of fitPoints) {
             minX = Math.min(minX, point.x);
             maxX = Math.max(maxX, point.x);
             minY = Math.min(minY, point.y);
@@ -1178,10 +1275,11 @@
             (rect.width - padding * 2) / Math.max(maxX - minX, 0.000001),
             (rect.height - padding * 2) / Math.max(maxY - minY, 0.000001),
           );
-          const drawPoints = projected.map((point) => ({
+          const toCanvas = (point) => ({
             x: rect.width / 2 + (point.x - (minX + maxX) / 2) * scale,
             y: rect.height / 2 - (point.y - (minY + maxY) / 2) * scale,
-          }));
+          });
+          const drawPoints = projected.map(toCanvas);
 
           routePreviewContext.beginPath();
           routePreviewContext.moveTo(drawPoints[0].x, drawPoints[0].y);
@@ -1204,9 +1302,81 @@
             routePreviewContext.fillStyle = color;
             routePreviewContext.fill();
           }
+          if (projectedLocation) {
+            const point = toCanvas(projectedLocation);
+            routePreviewContext.beginPath();
+            routePreviewContext.arc(point.x, point.y, 4, 0, Math.PI * 2);
+            routePreviewContext.fillStyle = "#54c8ff";
+            routePreviewContext.fill();
+            routePreviewContext.strokeStyle = "#ffffff";
+            routePreviewContext.lineWidth = 1.5;
+            routePreviewContext.stroke();
+          }
           routePreviewContext.fillStyle = "#dce9eb";
           routePreviewContext.font = "8px sans-serif";
           routePreviewContext.fillText("N ↑", rect.width - 21, 10);
+        }
+
+        function updateRouteGuidance() {
+          if (!activeNavigation || !currentGpsPosition) {
+            routeArrow.hidden = true;
+            routeDirection.textContent = positionWatchId === null
+              ? "位置追跡を開始してください"
+              : "GPS位置を取得しています…";
+            return;
+          }
+
+          const progress = routeProgress(
+            currentGpsPosition,
+            activeNavigation.points,
+          );
+          const remainingMinutes = Math.max(
+            1,
+            Math.round(progress.remainingDistance / 70),
+          );
+          routeDistance.textContent =
+            `残り${formatDistance(progress.remainingDistance)} · 徒歩約${remainingMinutes}分`;
+
+          if (positionWatchId === null) {
+            routeArrow.hidden = true;
+            routeDirection.textContent = "位置追跡停止中";
+            return;
+          }
+          if (progress.remainingDistance < 20) {
+            routeArrow.hidden = true;
+            routeDirection.textContent = "避難先付近です";
+            return;
+          }
+          if (compassHeading === null) {
+            routeArrow.hidden = true;
+            routeDirection.textContent = compassUnavailableReason
+              ? "GPS追跡中 · 方角表示不可"
+              : "GPS追跡中 · 方角センサー待機";
+            return;
+          }
+
+          const bearing = bearingBetween(currentGpsPosition, progress.waypoint);
+          const relativeBearing = ((bearing - compassHeading) % 360 + 360) % 360;
+          routeArrow.hidden = false;
+          routeArrow.style.transform = `rotate(${relativeBearing}deg)`;
+          const direction =
+            progress.offRouteDistance > 80
+              ? "ルートから離れています"
+              : progress.waypointDistance < 15
+                ? "次の地点に接近中"
+                : "次の地点の方向";
+          routeDirection.textContent =
+            progress.offRouteDistance > 80
+              ? direction
+              : `${formatDistance(progress.waypointDistance)} · ${direction}`;
+        }
+
+        function updateRouteNote() {
+          if (!activeNavigation) return;
+          const missingTiles = Number(activeNavigation.missingHazardTiles) || 0;
+          routeNote.textContent =
+            `画面固定・端末方位は参考値・安全保証なし` +
+            (missingTiles > 0 ? ` · ハザード未取得${missingTiles}枚` : "");
         }
 
         function updateCameraNavigation(route) {
@@ -1226,19 +1396,13 @@
 
           if (!activeNavigation) {
             routeHud.hidden = true;
+            updateRouteGuidance();
             return;
           }
 
           routeDestination.textContent = activeNavigation.destination;
-          const distance =
-            activeNavigation.distanceMeters >= 1000
-              ? `${(activeNavigation.distanceMeters / 1000).toFixed(2)} km`
-              : `${Math.round(activeNavigation.distanceMeters)} m`;
-          routeDistance.textContent = `${distance} · 徒歩約${activeNavigation.minutes}分`;
-          routeNote.textContent =
-            activeNavigation.missingHazardTiles > 0
-              ? `未取得ハザードタイル ${activeNavigation.missingHazardTiles}枚。画面固定表示・安全保証なし。`
-              : "北が上の画面固定図です。現実の向き・通行可能性は保証されません。";
+          updateRouteNote();
+          updateRouteGuidance();
           routeHud.hidden = !hudVisible;
           if (hudVisible) drawRoutePreview(activeNavigation.points);
         }
@@ -1260,7 +1424,111 @@
           locationDot.style.background = isError ? "#ff7584" : "";
         }
 
-        function requestCurrentLocation() {
+        function handleDeviceOrientation(event, absoluteEvent = false) {
+          if (Number.isFinite(event.webkitCompassHeading)) {
+            compassHeading = event.webkitCompassHeading;
+          } else if (
+            (event.absolute || absoluteEvent) &&
+            Number.isFinite(event.alpha)
+          ) {
+            compassHeading = (360 - event.alpha) % 360;
+          } else {
+            return;
+          }
+          compassHeading = (compassHeading + 360) % 360;
+          updateRouteGuidance();
+        }
+
+        function handleAbsoluteDeviceOrientation(event) {
+          handleDeviceOrientation(event, true);
+        }
+
+        async function startOrientationTracking() {
+          const OrientationEvent = window.DeviceOrientationEvent;
+          if (!OrientationEvent) {
+            throw new Error("端末の向きセンサーに対応していません");
+          }
+          compassUnavailableReason = "";
+          if (typeof OrientationEvent.requestPermission === "function") {
+            const permission = await OrientationEvent.requestPermission();
+            if (permission !== "granted") {
+              throw new Error("端末の向きセンサーの許可がありません");
+            }
+          }
+          if (!orientationListening) {
+            window.addEventListener("deviceorientation", handleDeviceOrientation);
+            window.addEventListener(
+              "deviceorientationabsolute",
+              handleAbsoluteDeviceOrientation,
+            );
+            orientationListening = true;
+          }
+        }
+
+        function stopOrientationTracking() {
+          if (orientationListening) {
+            window.removeEventListener("deviceorientation", handleDeviceOrientation);
+            window.removeEventListener(
+              "deviceorientationabsolute",
+              handleAbsoluteDeviceOrientation,
+            );
+            orientationListening = false;
+          }
+          compassHeading = null;
+          updateRouteGuidance();
+        }
+
+        function updateCurrentPosition(position) {
+          const { latitude, longitude, accuracy } = position.coords;
+          currentGpsPosition = { lat: latitude, lon: longitude, accuracy };
+          document.querySelector("#latitude").textContent = `${latitude.toFixed(6)}°`;
+          document.querySelector("#longitude").textContent = `${longitude.toFixed(6)}°`;
+          document.querySelector("#accuracy").textContent = `±${Math.round(accuracy)} m`;
+
+          const mapAvailable = Boolean(window.nationalMap?.setCurrentLocation);
+          if (mapAvailable) {
+            window.nationalMap.setCurrentLocation(latitude, longitude, accuracy);
+          }
+          updateRouteGuidance();
+          if (activeNavigation && hudVisible) {
+            drawRoutePreview(activeNavigation.points);
+          }
+
+          setLocationStatus(
+            mapAvailable
+              ? `GPS追跡中 · 精度 ±${Math.round(accuracy)}m · ${
+                  compassHeading === null
+                    ? compassUnavailableReason
+                      ? "方角表示不可"
+                      : "方角センサー待機中"
+                    : "端末方位追従中"
+                }`
+              : "GPS追跡中ですが、全国地図を読み込めませんでした。",
+            mapAvailable,
+            !mapAvailable,
+          );
+        }
+
+        function stopLocationTracking(showStatus = true) {
+          if (positionWatchId !== null) {
+            navigator.geolocation.clearWatch(positionWatchId);
+            positionWatchId = null;
+          }
+          stopOrientationTracking();
+          locationButton.textContent = "位置追跡を開始";
+          locationButton.setAttribute("aria-pressed", "false");
+          locationButton.disabled = !navigator.geolocation || !window.isSecureContext;
+          if (showStatus) {
+            setLocationStatus("位置追跡を停止しました。", false);
+          }
+          updateRouteGuidance();
+        }
+
+        async function requestCurrentLocation() {
+          if (positionWatchId !== null) {
+            stopLocationTracking();
+            return;
+          }
           if (!navigator.geolocation) {
             setLocationStatus("このブラウザーでは位置情報を利用できません。", false, true);
             return;
@@ -1271,37 +1539,54 @@
           }
 
           locationButton.disabled = true;
-          setLocationStatus("スマホの位置情報を取得しています…");
-          navigator.geolocation.getCurrentPosition(
-            (position) => {
-              const { latitude, longitude, accuracy } = position.coords;
-              document.querySelector("#latitude").textContent = `${latitude.toFixed(6)}°`;
-              document.querySelector("#longitude").textContent = `${longitude.toFixed(6)}°`;
-              document.querySelector("#accuracy").textContent = `±${Math.round(accuracy)} m`;
-              if (!window.nationalMap?.setCurrentLocation) {
-                setLocationStatus("全国地図を読み込めませんでした。ページを再読み込みしてください。", false, true);
-                locationButton.disabled = false;
-                return;
-              }
-              window.nationalMap.setCurrentLocation(latitude, longitude, accuracy);
-              setLocationStatus("現在地を取得しました（このページ内のみ）", true);
-              locationButton.disabled = false;
-            },
-            (error) => {
-              const messages = {
-                1: "位置情報の許可がありません。ブラウザーのサイト設定で許可してください。",
-                2: "現在地を取得できません。GPSや位置情報設定を確認してください。",
-                3: "位置情報の取得がタイムアウトしました。電波状況を確認して再試行してください。",
-              };
-              setLocationStatus(
-                messages[error.code] || `位置情報を取得できませんでした: ${error.message}`,
-                false,
-                true,
-              );
-              locationButton.disabled = false;
-            },
-            { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-          );
+          setLocationStatus("位置情報と端末方位を準備しています…");
+          let compassMessage = "";
+          try {
+            await startOrientationTracking();
+          } catch (error) {
+            compassMessage =
+              error instanceof Error ? error.message : String(error);
+            compassUnavailableReason = compassMessage;
+          }
+
+          try {
+            positionWatchId = navigator.geolocation.watchPosition(
+              updateCurrentPosition,
+              (error) => {
+                const messages = {
+                  1: "位置情報の許可がありません。ブラウザーのサイト設定で許可してください。",
+                  2: "現在地を取得できません。GPSや位置情報設定を確認してください。",
+                  3: "位置情報の取得がタイムアウトしました。電波状況を確認してください。",
+                };
+                const message =
+                  messages[error.code] ||
+                  `位置情報を取得できませんでした: ${error.message}`;
+                if (error.code === 1) stopLocationTracking(false);
+                setLocationStatus(
+                  compassMessage ? `${message} ${compassMessage}` : message,
+                  false,
+                  true,
+                );
+              },
+              { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
+            );
+            locationButton.disabled = false;
+            locationButton.textContent = "位置追跡を停止";
+            locationButton.setAttribute("aria-pressed", "true");
+            setLocationStatus(
+              compassMessage
+                ? `GPS追跡中 · ${compassMessage}`
+                : "GPS追跡中 · 現在地を取得しています…",
+              true,
+            );
+          } catch (error) {
+            stopLocationTracking(false);
+            setLocationStatus(
+              `位置追跡を開始できませんでした: ${String(error)}`,
+              false,
+              true,
+            );
+          }
         }
 
         startButton.addEventListener("click", startCamera);
@@ -1353,7 +1638,10 @@
           navigator.mediaDevices.addEventListener("devicechange", refreshCameras);
         }
 
-        window.addEventListener("pagehide", stopStream);
+        window.addEventListener("pagehide", () => {
+          stopStream();
+          stopLocationTracking(false);
+        });
         if (!navigator.geolocation) {
           locationButton.disabled = true;
           setLocationStatus("このブラウザーでは位置情報を利用できません。", false, true);

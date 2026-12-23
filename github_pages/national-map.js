@@ -99,6 +99,7 @@
   let currentLocation = null;
   let graph = null;
   let graphBounds = null;
+  let areaRequestBounds = null;
   let roads = [];
   let emergencyShelters = [];
   let generalShelters = [];
@@ -107,6 +108,7 @@
   let hazards = [];
   let areaRequestId = 0;
   let routeRequestId = 0;
+  let autoRouteAfterAreaLoad = false;
   let reportedBaseTileError = false;
 
   function setStatus(message, isError = false) {
@@ -1217,6 +1219,7 @@
     const requestId = ++areaRequestId;
     routeRequestId += 1;
     const bounds = boundsAround(point, ROUTE_RADIUS_METERS);
+    areaRequestBounds = bounds;
     graph = null;
     graphBounds = null;
     roads = [];
@@ -1236,8 +1239,10 @@
       loadShelters(bounds, definition),
     ]);
     if (requestId !== areaRequestId) return;
+    areaRequestBounds = null;
 
     if (roadResult.status === "rejected") {
+      autoRouteAfterAreaLoad = false;
       const error = roadResult.reason;
       console.error("全国避難マップの道路データ取得に失敗しました。", error);
       setStatus(
@@ -1254,12 +1259,14 @@
     graph = createGraph(roads);
     graphBounds = bounds;
     if (graph.nodes.length === 0 || !graph.adjacency.some((edges) => edges.length > 0)) {
+      autoRouteAfterAreaLoad = false;
       setStatus("歩行可能な道路グラフを作成できませんでした。", true);
       setRouteResult("道路データがないため、経路は計算できません。", true);
       scheduleDraw();
       return;
     }
     if (shelterResult.status === "rejected") {
+      autoRouteAfterAreaLoad = false;
       const error = shelterResult.reason;
       console.error("全国避難マップの避難所データ取得に失敗しました。", error);
       setStatus(
@@ -1288,6 +1295,10 @@
       setRouteResult("避難所候補を検索できます。避難所の開設状況は別途確認してください。");
     }
     scheduleDraw();
+    if (autoRouteAfterAreaLoad) {
+      autoRouteAfterAreaLoad = false;
+      if (emergencyShelters.length > 0) void calculateRoute();
+    }
   }
 
   function describeLocationError(error) {
@@ -1322,14 +1333,38 @@
       return;
     }
 
-    currentLocation = { lat: latitude, lon: longitude, accuracy };
+    const nextLocation = { lat: latitude, lon: longitude, accuracy };
+    const locationIsInLoadedArea =
+      graph !== null &&
+      graphBounds !== null &&
+      isWithinBounds(nextLocation, graphBounds);
+    const locationIsInRequestedArea =
+      areaRequestBounds !== null &&
+      isWithinBounds(nextLocation, areaRequestBounds);
+    const areaDataIsReusable =
+      locationIsInLoadedArea || locationIsInRequestedArea;
+    const shouldRecalculateRoute =
+      !areaDataIsReusable &&
+      (routeNodeIds.length > 0 || autoRouteAfterAreaLoad);
+
+    if (areaDataIsReusable && currentLocation) {
+      Object.assign(currentLocation, nextLocation);
+    } else {
+      currentLocation = nextLocation;
+    }
     view.zoom = Math.max(view.zoom, 13);
     setCenter(longitude, latitude);
+    scheduleDraw();
+    if (areaDataIsReusable) {
+      setStatus(`現在地を追跡中（精度 約${Math.round(accuracy)}m）。`);
+      return;
+    }
+
+    autoRouteAfterAreaLoad = shouldRecalculateRoute;
     routeNodeIds = [];
     selectedShelter = null;
     publishCameraNavigation();
     setStatus(`現在地へ移動しました（精度 約${Math.round(accuracy)}m）。周辺データを読み込みます。`);
-    scheduleDraw();
     void loadAreaData(currentLocation);
   }
 
