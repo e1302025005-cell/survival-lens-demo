@@ -34,6 +34,13 @@
   const compressedDataUrl = scriptUrl
     ? new URL("./data/hirakata-map.json.gz", scriptUrl)
     : null;
+  const routingHazardsUrl = scriptUrl
+    ? new URL("./data/hirakata-hazards.json.gz", scriptUrl)
+    : null;
+  const floodImageUrl = scriptUrl ? new URL("./data/hirakata-flood.png", scriptUrl) : null;
+  const landslideImageUrl = scriptUrl
+    ? new URL("./data/hirakata-landslide.png", scriptUrl)
+    : null;
   const STORAGE_KEY = "survival-lens-hirakata-hazards-v1";
   const BUCKET_SIZE = 0.005;
   const LOCAL_HAZARD_RADIUS_METERS = 60;
@@ -42,6 +49,9 @@
 
   let data = null;
   let graph = null;
+  let floodImage = null;
+  let landslideImage = null;
+  let routingHazardsPromise = null;
   let hazards = [];
   let riskZones = [];
   let riskBuckets = new Map();
@@ -541,35 +551,26 @@
     }
   }
 
+  function drawHazardImage(image) {
+    if (!image || !data) return;
+    const [west, south, east, north] = data.bounds;
+    const upperLeft = canvasPoint(west, north);
+    const lowerRight = canvasPoint(east, south);
+    context.drawImage(
+      image,
+      upperLeft.x,
+      upperLeft.y,
+      lowerRight.x - upperLeft.x,
+      lowerRight.y - upperLeft.y,
+    );
+  }
+
   function drawFloodLayer() {
-    if (!floodLayer.checked) return;
-    for (const zone of riskZones) {
-      if (zone.kind !== "flood" || !visible(zone.bounds)) continue;
-      const depth = Number(zone.feature.d) || 0;
-      const color =
-        depth >= 5
-          ? "rgba(181, 82, 226, 0.4)"
-          : depth >= 4
-            ? "rgba(242, 91, 116, 0.36)"
-            : depth >= 3
-              ? "rgba(255, 137, 82, 0.34)"
-              : depth >= 2
-                ? "rgba(255, 194, 87, 0.31)"
-                : "rgba(77, 170, 229, 0.28)";
-      for (const polygon of polygonsForZone(zone)) drawPolygon(polygon, color);
-    }
+    if (floodLayer.checked) drawHazardImage(floodImage);
   }
 
   function drawLandslideLayer() {
-    if (!landslideLayer.checked) return;
-    for (const zone of riskZones) {
-      if (zone.kind !== "landslide" || !visible(zone.bounds)) continue;
-      const color =
-        zone.feature.t === "red"
-          ? "rgba(255, 76, 110, 0.45)"
-          : "rgba(250, 205, 75, 0.38)";
-      for (const polygon of polygonsForZone(zone)) drawPolygon(polygon, color);
-    }
+    if (landslideLayer.checked) drawHazardImage(landslideImage);
   }
 
   function drawRoads() {
@@ -749,19 +750,27 @@
     scheduleDraw();
   }
 
-  function prepareRiskZones() {
+  function prepareRiskZones(hazardData) {
     riskZones = [];
     riskBuckets = new Map();
-    for (const feature of data.flood) {
-      const zone = { kind: "flood", feature, bounds: null };
-      const rings = ringsForZone(zone);
-      const bounds = boundsForRings(rings);
-      zone.bounds = bounds;
+    for (const feature of hazardData.flood) {
+      const bounds = {
+        west: feature.b[0],
+        south: feature.b[1],
+        east: feature.b[2],
+        north: feature.b[3],
+      };
+      const zone = { kind: "flood", feature, bounds };
       riskZones.push(zone);
       addZoneToBuckets(zone);
     }
-    for (const feature of data.landslides) {
-      const bounds = boundsForRings(feature.r);
+    for (const feature of hazardData.landslides) {
+      const bounds = {
+        west: feature.b[0],
+        south: feature.b[1],
+        east: feature.b[2],
+        north: feature.b[3],
+      };
       const zone = { kind: "landslide", feature, bounds };
       riskZones.push(zone);
       addZoneToBuckets(zone);
@@ -773,8 +782,6 @@
       !value ||
       !Array.isArray(value.bounds) ||
       !Array.isArray(value.roads) ||
-      !Array.isArray(value.flood) ||
-      !Array.isArray(value.landslides) ||
       !Array.isArray(value.shelters) ||
       !value.outline
     ) {
@@ -782,21 +789,74 @@
     }
   }
 
-  async function loadMapData() {
-    if (!compressedDataUrl) throw new Error("地図データのURLを決定できません。");
+  function validateRoutingHazards(value) {
+    if (
+      !value ||
+      !Array.isArray(value.flood) ||
+      !Array.isArray(value.landslides) ||
+      [...value.flood, ...value.landslides].some(
+        (feature) =>
+          !Array.isArray(feature.b) ||
+          feature.b.length !== 4 ||
+          feature.b.some((coordinate) => !Number.isFinite(coordinate)),
+      )
+    ) {
+      throw new Error("経路検索用の危険区域データの形式が正しくありません。");
+    }
+  }
+
+  async function loadCompressedJson(url, label) {
+    if (!url) throw new Error(`${label}のURLを決定できません。`);
     if (typeof DecompressionStream !== "function") {
       throw new Error("このブラウザーは圧縮地図データに対応していません。最新のブラウザーで開いてください。");
     }
-    const response = await fetch(compressedDataUrl);
+    const response = await fetch(url);
     if (!response.ok) {
-      throw new Error(`地図データを取得できませんでした (HTTP ${response.status})。`);
+      throw new Error(`${label}を取得できませんでした (HTTP ${response.status})。`);
     }
-    if (!response.body) throw new Error("地図データの読み込みストリームがありません。");
+    if (!response.body) throw new Error(`${label}の読み込みストリームがありません。`);
     const decompressed = response.body.pipeThrough(new DecompressionStream("gzip"));
     const text = await new Response(decompressed).text();
-    const value = JSON.parse(text);
+    return JSON.parse(text);
+  }
+
+  function loadImage(url, label) {
+    if (!url) return Promise.reject(new Error(`${label}のURLを決定できません。`));
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error(`${label}を読み込めませんでした。`));
+      image.src = url;
+    });
+  }
+
+  async function loadMapData() {
+    const [value, flood, landslide] = await Promise.all([
+      loadCompressedJson(compressedDataUrl, "地図データ"),
+      loadImage(floodImageUrl, "洪水想定画像"),
+      loadImage(landslideImageUrl, "土砂災害画像"),
+    ]);
     validateMapData(value);
+    floodImage = flood;
+    landslideImage = landslide;
     return value;
+  }
+
+  function loadRoutingHazards() {
+    if (routingHazardsPromise) return routingHazardsPromise;
+    routingHazardsPromise = loadCompressedJson(
+      routingHazardsUrl,
+      "経路検索用の危険区域データ",
+    )
+      .then((value) => {
+        validateRoutingHazards(value);
+        prepareRiskZones(value);
+      })
+      .catch((error) => {
+        routingHazardsPromise = null;
+        throw error;
+      });
+    return routingHazardsPromise;
   }
 
   function storeHazard(lon, lat) {
@@ -902,7 +962,26 @@
     { passive: false },
   );
 
-  routeButton.addEventListener("click", () => {
+  routeButton.addEventListener("click", async () => {
+    if (!currentLocation) return;
+    if (!routingHazardsPromise) {
+      routeButton.disabled = true;
+      setRouteResult("詳細な危険区域データを読み込んでいます（初回のみ）…");
+      try {
+        await loadRoutingHazards();
+      } catch (error) {
+        console.error("経路検索用の危険区域データを読み込めませんでした。", error);
+        setRouteResult(
+          `経路検索用データを読み込めませんでした: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          true,
+        );
+        routeButton.disabled = !graph || !currentLocation;
+        return;
+      }
+      routeButton.disabled = !graph || !currentLocation;
+    }
     if (currentLocation) findShelterRoute(currentLocation);
   });
   fitButton.addEventListener("click", fitToCity);
@@ -958,7 +1037,6 @@
   loadMapData()
     .then((value) => {
       data = value;
-      prepareRiskZones();
       graph = createGraph(data.roads);
       loading.hidden = true;
       routeButton.disabled = !currentLocation;
