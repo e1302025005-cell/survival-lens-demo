@@ -458,6 +458,24 @@
         justify-content: flex-end;
       }
 
+      .map-return-link {
+        display: inline-flex;
+        min-height: 39px;
+        align-items: center;
+        padding: 0 13px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.06);
+        color: #c6ffe6;
+        font-size: 10px;
+        text-decoration: none;
+      }
+
+      .map-return-link:hover {
+        border-color: rgba(128, 240, 195, 0.55);
+        background: rgba(128, 240, 195, 0.1);
+      }
+
       .map-legend {
         margin-bottom: 10px;
         color: #b8c8cc;
@@ -854,6 +872,7 @@
               <h2>枚方市の避難マップ</h2>
             </div>
             <div class="map-actions">
+              <a class="map-return-link" href="./national.html">全国防災マップ</a>
               <button id="fit-map-button" type="button">全体表示</button>
               <button id="route-button" class="start-button" type="button" disabled>避難所候補を検索</button>
             </div>

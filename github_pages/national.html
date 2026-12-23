@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#071017" />
+    <title>Survival Lens | 全国防災マップ</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: "Segoe UI", "Yu Gothic UI", Meiryo, sans-serif;
+        color: #eef6f7;
+        background: #071017;
+        --mint: #80f0c3;
+        --muted: #9aadb5;
+        --line: rgba(187, 218, 226, 0.2);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        min-width: 320px;
+        min-height: 100vh;
+        margin: 0;
+        background:
+          radial-gradient(ellipse at 50% 25%, rgba(24, 57, 69, 0.32), transparent 58%),
+          #071017;
+      }
+
+      button {
+        min-height: 40px;
+        padding: 0 14px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.06);
+        color: #eef6f7;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      button:hover:not(:disabled) {
+        border-color: rgba(128, 240, 195, 0.55);
+        background: rgba(128, 240, 195, 0.1);
+      }
+
+      button:disabled {
+        cursor: wait;
+        opacity: 0.6;
+      }
+
+      .button-link {
+        display: inline-flex;
+        min-height: 40px;
+        align-items: center;
+        padding: 0 14px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.06);
+        color: #eef6f7;
+        font-size: 13px;
+        text-decoration: none;
+      }
+
+      .button-link:hover {
+        border-color: rgba(128, 240, 195, 0.55);
+        background: rgba(128, 240, 195, 0.1);
+      }
+
+      .shell {
+        display: flex;
+        width: min(1500px, 100%);
+        min-height: 100vh;
+        flex-direction: column;
+        margin: 0 auto;
+      }
+
+      header {
+        display: flex;
+        min-height: 66px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 10px 22px;
+        border-bottom: 1px solid var(--line);
+        background: rgba(7, 16, 23, 0.94);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+      }
+
+      .brand-mark {
+        display: grid;
+        width: 35px;
+        height: 35px;
+        place-items: center;
+        border: 1px solid rgba(128, 240, 195, 0.45);
+        border-radius: 10px;
+        color: var(--mint);
+        font-size: 20px;
+        font-weight: 800;
+      }
+
+      .brand strong,
+      .brand small {
+        display: block;
+      }
+
+      .brand strong {
+        font-size: 12px;
+        letter-spacing: 0.12em;
+      }
+
+      .brand small {
+        margin-top: 3px;
+        color: var(--muted);
+        font-size: 10px;
+      }
+
+      main {
+        display: grid;
+        flex: 1;
+        grid-template-rows: auto minmax(420px, 1fr) auto;
+        gap: 12px;
+        padding: 18px 22px;
+      }
+
+      .intro {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 14px;
+      }
+
+      .eyebrow {
+        margin: 0 0 5px;
+        color: #77939e;
+        font-family: Consolas, "Cascadia Mono", monospace;
+        font-size: 9px;
+        letter-spacing: 0.12em;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .primary {
+        border-color: rgba(128, 240, 195, 0.4);
+        background: rgba(49, 131, 98, 0.24);
+        color: #c6ffe6;
+      }
+
+      #map {
+        z-index: 0;
+        min-height: 420px;
+        overflow: hidden;
+        border: 1px solid rgba(134, 178, 193, 0.25);
+        border-radius: 12px;
+        background: #d8e0df;
+      }
+
+      .map-info {
+        display: grid;
+        gap: 8px;
+      }
+
+      .status,
+      .privacy,
+      .warning,
+      .sources {
+        margin: 0;
+        color: #b8c8cc;
+        font-size: 11px;
+        line-height: 1.7;
+      }
+
+      .privacy,
+      .warning,
+      .sources {
+        color: #91a3a9;
+      }
+
+      .warning {
+        padding: 9px 12px;
+        border: 1px solid rgba(255, 192, 112, 0.22);
+        border-radius: 8px;
+        background: rgba(84, 57, 24, 0.16);
+        color: #d4b680;
+      }
+
+      .sources a,
+      .warning a {
+        color: #a9dcca;
+      }
+
+      .sources a {
+        white-space: nowrap;
+      }
+
+      footer {
+        display: flex;
+        min-height: 36px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 7px 22px;
+        border-top: 1px solid var(--line);
+        color: #748790;
+        font-size: 9px;
+      }
+
+      @media (max-width: 640px) {
+        header {
+          min-height: 58px;
+          padding: 8px 12px;
+        }
+
+        main {
+          grid-template-rows: auto minmax(55vh, 1fr) auto;
+          gap: 10px;
+          padding: 12px;
+        }
+
+        .intro {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+
+        h1 {
+          font-size: 18px;
+        }
+
+        #map {
+          min-height: 55vh;
+        }
+
+        .leaflet-control-layers {
+          max-width: min(260px, calc(100vw - 60px));
+        }
+
+        footer {
+          align-items: flex-start;
+          flex-direction: column;
+          padding: 8px 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">S</span>
+          <span>
+            <strong>SURVIVAL LENS</strong>
+            <small>NATIONAL DISASTER MAP</small>
+          </span>
+        </div>
+        <button id="location-button" class="primary" type="button">現在地を表示</button>
+      </header>
+
+      <main>
+        <section class="intro">
+          <div>
+            <p class="eyebrow">JAPAN · NATIONAL MAP</p>
+            <h1>全国防災マップ</h1>
+          </div>
+          <div class="actions">
+            <a class="button-link" href="./index.html">枚方市の詳細経路</a>
+            <button id="japan-view-button" type="button">日本全体を表示</button>
+          </div>
+        </section>
+
+        <div id="map" role="application" aria-label="日本全国の地図と災害リスク区域"></div>
+
+        <section class="map-info" aria-label="地図情報と注意事項">
+          <p id="map-status" class="status" role="status" aria-live="polite">全国地図を準備しています。</p>
+          <p class="privacy">位置情報はブラウザー内で表示に使用し、GPS座標をアプリのサーバーへ送信・保存しません。ただし、地図を表示するため、地理院地図・ハザードマップ配信元には閲覧中の地図範囲がタイル要求として伝わります。</p>
+          <p class="warning">ハザード情報は未整備の地域や更新時差があり、避難所の開設状況・災害種別適合性・通行可能性はこの地図では確認できません。経路案内機能は枚方市の詳細ページのみです。災害時は自治体・消防の最新情報と現地の状況を最優先してください。<a href="https://disaportal.gsi.go.jp/hazardmapportal/hazardmap/copyright/copyright.html" target="_blank" rel="noopener noreferrer">利用上の注意・免責</a></p>
+          <p class="sources">背景地図: <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener noreferrer">国土地理院 地理院タイル</a> · 災害レイヤー: <a href="https://disaportal.gsi.go.jp/hazardmapportal/hazardmap/copyright/opendata.html" target="_blank" rel="noopener noreferrer">国土交通省 ハザードマップポータルサイト</a> · 地図ライブラリ: <a href="https://leafletjs.com/" target="_blank" rel="noopener noreferrer">Leaflet</a></p>
+        </section>
+      </main>
+
+      <footer>
+        <span>Survival Lens / 全国防災マップ</span>
+        <span>標準地図・災害レイヤーの表示にはインターネット接続が必要です。</span>
+      </footer>
+    </div>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+      defer
+    ></script>
+    <script src="./national-map.js" defer></script>
+  </body>
+</html>
