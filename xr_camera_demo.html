@@ -267,7 +267,9 @@
       .hud-route {
         right: 18px;
         bottom: 18px;
-        width: min(220px, calc(100% - 36px));
+        width: min(230px, calc(100% - 36px));
+        gap: 8px;
+        padding: 10px;
       }
 
       .hud-head,
@@ -277,6 +279,42 @@
         align-items: center;
         justify-content: space-between;
         gap: 10px;
+      }
+
+      .hud-route-content {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      #camera-route-preview {
+        width: 74px;
+        height: 62px;
+        flex: 0 0 74px;
+        border: 1px solid rgba(128, 240, 195, 0.2);
+        border-radius: 6px;
+        background: rgba(7, 16, 23, 0.75);
+      }
+
+      .hud-route-info {
+        display: grid;
+        min-width: 0;
+        gap: 5px;
+      }
+
+      .hud-route-destination {
+        overflow-wrap: anywhere;
+        color: #eef6f7;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.35;
+      }
+
+      .hud-route-distance {
+        margin: 0;
+        color: var(--mint);
+        font-size: 9px;
+        line-height: 1.4;
       }
 
       .hud-title {
@@ -708,6 +746,28 @@
           min-height: 270px;
         }
 
+        .hud-route {
+          right: 8px;
+          bottom: 8px;
+          width: min(190px, calc(100% - 24px));
+          padding: 8px;
+        }
+
+        .hud-route-content {
+          gap: 6px;
+        }
+
+        #camera-route-preview {
+          width: 54px;
+          height: 44px;
+          flex-basis: 54px;
+        }
+
+        .hud-route-distance,
+        .hud-note {
+          font-size: 8px;
+        }
+
         .side {
           grid-template-columns: 1fr;
         }
@@ -768,10 +828,17 @@
             <div class="crosshair" id="crosshair" hidden></div>
             <div class="hud hud-route" id="hud-route" hidden>
               <div class="hud-route-line">
-                <span class="hud-title">避難ルート</span>
-                <span class="tag">DEMO</span>
+                <span class="hud-title">避難ルート候補</span>
+                <span class="tag">2D MAP HUD</span>
               </div>
-              <p class="hud-note">実際の場所・方角に固定されない画面上のサンプル表示です。</p>
+              <div class="hud-route-content">
+                <canvas id="camera-route-preview" aria-label="現在地から避難先までの北が上の経路図"></canvas>
+                <div class="hud-route-info">
+                  <strong class="hud-route-destination" id="hud-route-destination"></strong>
+                  <p class="hud-route-distance" id="hud-route-distance"></p>
+                </div>
+              </div>
+              <p class="hud-note" id="hud-route-note">画面上の参考表示です。実空間には固定されません。</p>
             </div>
           </div>
           <div class="viewer-footer">
@@ -920,14 +987,21 @@
         const locationButton = document.querySelector("#location-button");
         const locationStatus = document.querySelector("#location-status");
         const locationDot = document.querySelector("#location-dot");
+        const routeHud = document.querySelector("#hud-route");
+        const routePreview = document.querySelector("#camera-route-preview");
+        const routePreviewContext = routePreview.getContext("2d");
+        const routeDestination = document.querySelector("#hud-route-destination");
+        const routeDistance = document.querySelector("#hud-route-distance");
+        const routeNote = document.querySelector("#hud-route-note");
         const hudElements = [
           document.querySelector("#hud-main"),
-          document.querySelector("#hud-route"),
           document.querySelector("#crosshair"),
         ];
 
         let activeStream = null;
         let activeDeviceId = "";
+        let hudVisible = true;
+        let activeNavigation = null;
 
         function setStatus(text, isLive = false, isError = false) {
           message.textContent = text;
@@ -1067,6 +1141,119 @@
           cameraName.textContent = track.label || "カメラ入力中";
         }
 
+        function drawRoutePreview(points) {
+          const rect = routePreview.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+          routePreview.width = Math.round(rect.width * pixelRatio);
+          routePreview.height = Math.round(rect.height * pixelRatio);
+          routePreviewContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+          routePreviewContext.clearRect(0, 0, rect.width, rect.height);
+          routePreviewContext.fillStyle = "rgba(7, 16, 23, 0.75)";
+          routePreviewContext.fillRect(0, 0, rect.width, rect.height);
+
+          let minLatitude = Infinity;
+          let maxLatitude = -Infinity;
+          for (const point of points) {
+            minLatitude = Math.min(minLatitude, point.lat);
+            maxLatitude = Math.max(maxLatitude, point.lat);
+          }
+          const middleLatitude = (minLatitude + maxLatitude) / 2;
+          const projected = points.map((point) => ({
+            x: point.lon * Math.cos((middleLatitude * Math.PI) / 180),
+            y: point.lat,
+          }));
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minY = Infinity;
+          let maxY = -Infinity;
+          for (const point of projected) {
+            minX = Math.min(minX, point.x);
+            maxX = Math.max(maxX, point.x);
+            minY = Math.min(minY, point.y);
+            maxY = Math.max(maxY, point.y);
+          }
+          const padding = 8;
+          const scale = Math.min(
+            (rect.width - padding * 2) / Math.max(maxX - minX, 0.000001),
+            (rect.height - padding * 2) / Math.max(maxY - minY, 0.000001),
+          );
+          const drawPoints = projected.map((point) => ({
+            x: rect.width / 2 + (point.x - (minX + maxX) / 2) * scale,
+            y: rect.height / 2 - (point.y - (minY + maxY) / 2) * scale,
+          }));
+
+          routePreviewContext.beginPath();
+          routePreviewContext.moveTo(drawPoints[0].x, drawPoints[0].y);
+          for (const point of drawPoints.slice(1)) {
+            routePreviewContext.lineTo(point.x, point.y);
+          }
+          routePreviewContext.strokeStyle = "#80f0c3";
+          routePreviewContext.lineWidth = 2;
+          routePreviewContext.lineJoin = "round";
+          routePreviewContext.lineCap = "round";
+          routePreviewContext.stroke();
+
+          for (const [index, color] of [
+            [0, "#54c8ff"],
+            [drawPoints.length - 1, "#ff7584"],
+          ]) {
+            const point = drawPoints[index];
+            routePreviewContext.beginPath();
+            routePreviewContext.arc(point.x, point.y, 3.5, 0, Math.PI * 2);
+            routePreviewContext.fillStyle = color;
+            routePreviewContext.fill();
+          }
+          routePreviewContext.fillStyle = "#dce9eb";
+          routePreviewContext.font = "8px sans-serif";
+          routePreviewContext.fillText("N ↑", rect.width - 21, 10);
+        }
+
+        function updateCameraNavigation(route) {
+          const points = Array.isArray(route?.points)
+            ? route.points.filter(
+                (point) =>
+                  Number.isFinite(point?.lat) && Number.isFinite(point?.lon),
+              )
+            : [];
+          activeNavigation =
+            route &&
+            points.length >= 2 &&
+            Number.isFinite(route.distanceMeters) &&
+            Number.isFinite(route.minutes)
+              ? { ...route, points }
+              : null;
+
+          if (!activeNavigation) {
+            routeHud.hidden = true;
+            return;
+          }
+
+          routeDestination.textContent = activeNavigation.destination;
+          const distance =
+            activeNavigation.distanceMeters >= 1000
+              ? `${(activeNavigation.distanceMeters / 1000).toFixed(2)} km`
+              : `${Math.round(activeNavigation.distanceMeters)} m`;
+          routeDistance.textContent = `${distance} · 徒歩約${activeNavigation.minutes}分`;
+          routeNote.textContent =
+            activeNavigation.missingHazardTiles > 0
+              ? `未取得ハザードタイル ${activeNavigation.missingHazardTiles}枚。画面固定表示・安全保証なし。`
+              : "北が上の画面固定図です。現実の向き・通行可能性は保証されません。";
+          routeHud.hidden = !hudVisible;
+          if (hudVisible) drawRoutePreview(activeNavigation.points);
+        }
+
+        function setHudVisibility(visible) {
+          hudVisible = visible;
+          for (const element of hudElements) element.hidden = !visible;
+          routeHud.hidden = !visible || !activeNavigation;
+          hudButton.textContent = visible ? "HUDを隠す" : "HUDを表示";
+          hudButton.setAttribute("aria-pressed", String(visible));
+          if (visible && activeNavigation) {
+            drawRoutePreview(activeNavigation.points);
+          }
+        }
+
         function setLocationStatus(text, isSuccess = false, isError = false) {
           locationStatus.textContent = text;
           locationDot.classList.toggle("live", isSuccess);
@@ -1123,6 +1310,14 @@
           setStatus("カメラを停止しました。");
         });
         locationButton.addEventListener("click", requestCurrentLocation);
+        window.addEventListener("survival-lens:navigation", (event) => {
+          updateCameraNavigation(event.detail);
+        });
+        window.addEventListener("resize", () => {
+          if (hudVisible && activeNavigation) {
+            drawRoutePreview(activeNavigation.points);
+          }
+        });
 
         cameraSelect.addEventListener("change", async () => {
           if (!activeStream) return;
@@ -1132,10 +1327,7 @@
         });
 
         hudButton.addEventListener("click", () => {
-          const shouldShow = hudElements[0].hidden;
-          for (const element of hudElements) element.hidden = !shouldShow;
-          hudButton.textContent = shouldShow ? "HUDを隠す" : "HUDを表示";
-          hudButton.setAttribute("aria-pressed", String(shouldShow));
+          setHudVisibility(!hudVisible);
         });
 
         fullscreenButton.addEventListener("click", async () => {
@@ -1152,6 +1344,9 @@
 
         document.addEventListener("fullscreenchange", () => {
           fullscreenButton.textContent = document.fullscreenElement ? "全画面を終了" : "全画面";
+          if (hudVisible && activeNavigation) {
+            drawRoutePreview(activeNavigation.points);
+          }
         });
 
         if (navigator.mediaDevices?.addEventListener) {
@@ -1167,7 +1362,7 @@
           setLocationStatus("位置情報にはHTTPSのページが必要です。", false, true);
         }
         refreshCameras();
-        for (const element of hudElements) element.hidden = false;
+        setHudVisibility(true);
       })();
     </script>
     <script src="./github_pages/national-map.js" defer></script>

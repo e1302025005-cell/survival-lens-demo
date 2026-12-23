@@ -119,6 +119,12 @@
     routeResult.classList.toggle("error", isError);
   }
 
+  function publishCameraNavigation(route = null) {
+    window.dispatchEvent(
+      new CustomEvent("survival-lens:navigation", { detail: route }),
+    );
+  }
+
   function selectedHazard() {
     const definition = HAZARD_TYPES[hazardKind.value];
     if (!definition) throw new Error("災害種別を選択してください。");
@@ -599,6 +605,7 @@
     view.zoom = 5;
     routeNodeIds = [];
     selectedShelter = null;
+    publishCameraNavigation();
     setStatus("全国地図を表示中です。現在地を取得すると周辺を拡大します。");
     scheduleDraw();
   }
@@ -643,6 +650,7 @@
     if (!saveLocalHazards(next)) return;
     routeNodeIds = [];
     selectedShelter = null;
+    publishCameraNavigation();
     setRouteResult("危険地点を端末内に保存しました。");
     setStatus(`${localHazardKind.value}を地図に登録しました（この端末内のみ）。`);
     setPlacementMode(false);
@@ -1081,6 +1089,7 @@
     routeButton.disabled = true;
     routeNodeIds = [];
     selectedShelter = null;
+    publishCameraNavigation();
     const definition = selectedHazard();
     setRouteResult(`${definition.title}のハザードデータを読み込み、経路を計算しています…`);
     scheduleDraw();
@@ -1164,6 +1173,20 @@
       routeNodeIds = path.reverse();
       selectedShelter = best.shelter;
       const minutes = Math.max(1, Math.round(best.distance / 70));
+      publishCameraNavigation({
+        destination: best.shelter.name,
+        distanceMeters: best.distance,
+        minutes,
+        missingHazardTiles: mask.missing,
+        points: [
+          { lon: currentLocation.lon, lat: currentLocation.lat },
+          ...routeNodeIds.map((index) => ({
+            lon: graph.nodes[index].lon,
+            lat: graph.nodes[index].lat,
+          })),
+          { lon: best.shelter.lon, lat: best.shelter.lat },
+        ],
+      });
       const missingNotice =
         mask.missing > 0
           ? ` ハザード未整備・未取得タイルが${mask.missing}枚あります。`
@@ -1201,6 +1224,7 @@
     generalShelters = [];
     routeNodeIds = [];
     selectedShelter = null;
+    publishCameraNavigation();
     routeButton.disabled = true;
     setStatus("現在地周辺の道路・避難所データを取得しています…");
     setRouteResult("道路グラフと災害種別に対応する避難場所を準備しています…");
@@ -1303,6 +1327,7 @@
     setCenter(longitude, latitude);
     routeNodeIds = [];
     selectedShelter = null;
+    publishCameraNavigation();
     setStatus(`現在地へ移動しました（精度 約${Math.round(accuracy)}m）。周辺データを読み込みます。`);
     scheduleDraw();
     void loadAreaData(currentLocation);
@@ -1351,6 +1376,7 @@
   hazardKind.addEventListener("change", () => {
     routeNodeIds = [];
     selectedShelter = null;
+    publishCameraNavigation();
     if (currentLocation) void loadAreaData(currentLocation);
     else {
       setRouteResult("現在地を取得すると、選択した災害種別に対応する避難場所を読み込みます。");
@@ -1367,6 +1393,7 @@
     if (!saveLocalHazards([])) return;
     routeNodeIds = [];
     selectedShelter = null;
+    publishCameraNavigation();
     setStatus("端末内の危険地点を削除しました。");
     setRouteResult("危険地点を削除しました。");
     scheduleDraw();
